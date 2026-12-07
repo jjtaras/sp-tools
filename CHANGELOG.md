@@ -2,6 +2,10 @@
 
 Changes to the sp-tools engine and tooling. App changes go in `apps/<app>/CHANGELOG.md`, and assumption changes go in the SP config CHANGELOG.
 
+## 1.5.1 (2026-12-07)
+
+Assumption change only: one more project left out of the hours-vs-price lookback (see the SP config CHANGELOG). No code changes.
+
 ## 1.5.0 (2026-12-07)
 
 - **By job tab** on the hours-vs-price sheet (and a By job section in the lookback report): each job's finished WOs added up, all of them, with labor against price and against the cost-model allowance, how much of the job is finished, and, with `estimating.hours_lookback.small_wo_under` set, each job without its small WOs. Answers whether small WOs priced under their hours are covered by other WOs in the same job. `core/lookback.mjs`: `jobSummary`. No change to either board's output.

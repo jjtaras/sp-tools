@@ -2,6 +2,10 @@
 
 Changes to this board's code. Assumption values are logged in the SP config CHANGELOG.
 
+## 1.5.1 (2026-12-07)
+
+No code change; redeployed for an assumption change (hours-vs-price sheet: one placeholder-priced job left out).
+
 ## 1.5.0 (2026-12-07)
 
 - The hours-vs-price sheet gets a By job tab (between By price band and Left out). Board output unchanged.
