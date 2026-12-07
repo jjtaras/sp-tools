@@ -2,6 +2,10 @@
 
 Changes to the sp-tools engine and tooling. App changes go in `apps/<app>/CHANGELOG.md`, and assumption changes go in the SP config CHANGELOG.
 
+## 1.5.0 (2026-12-07)
+
+- **By job tab** on the hours-vs-price sheet (and a By job section in the lookback report): each job's finished WOs added up, all of them, with labor against price and against the cost-model allowance, how much of the job is finished, and, with `estimating.hours_lookback.small_wo_under` set, each job without its small WOs. Answers whether small WOs priced under their hours are covered by other WOs in the same job. `core/lookback.mjs`: `jobSummary`. No change to either board's output.
+
 ## 1.4.0 (2026-12-07)
 
 The Margin Board keeps the shared hours-vs-price Google Sheet up to date. No change to either board's output.

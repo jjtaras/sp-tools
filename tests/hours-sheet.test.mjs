@@ -65,7 +65,7 @@ for (const dir of snapshots) {
     ctx.updateHoursSheet_(raw, fx.meta.today);
     assert.equal(props.p.HOURS_SHEET_ERROR, undefined, props.p.HOURS_SHEET_ERROR);
     assert.equal(props.p.HOURS_SHEET_DATE, fx.meta.today);
-    assert.deepEqual(ss.sheets.map((s) => s.name), ['Read me', 'Work orders', 'By price band', 'Left out']);
+    assert.deepEqual(ss.sheets.map((s) => s.name), ['Read me', 'Work orders', 'By price band', 'By job', 'Left out']);
 
     const tables = ctx.SPCore.hoursLookbackTables(ctx.SPCore.hoursLookback(raw, ctx.ASSUMPTIONS, fx.meta.today));
     const wo = ss.getSheetByName('Work orders'), t = tables[1];
@@ -85,7 +85,7 @@ for (const dir of snapshots) {
     assert.equal(opened, 1);
     ctx.updateHoursSheet_(raw, '2099-01-01');
     assert.equal(opened, 2);
-    assert.equal(ss.sheets.length, 4);
+    assert.equal(ss.sheets.length, 5);
     assert.equal(wo.clears, 2);
   });
 

@@ -2,6 +2,10 @@
 
 Changes to this board's code. Assumption values are logged in the SP config CHANGELOG.
 
+## 1.5.0 (2026-12-07)
+
+No change to this board; redeployed with the release.
+
 ## 1.4.0 (2026-12-07)
 
 No change to this board; redeployed with the release.

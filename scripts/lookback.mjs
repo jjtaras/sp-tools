@@ -18,7 +18,7 @@ import ExcelJS from 'exceljs';
 import { configDir, loadEnv } from '../lib/env.mjs';
 import { loadAssumptions } from '../lib/assumptions.mjs';
 import { loadEstimatingData } from '../lib/estimating-data.mjs';
-import { hoursLookback, hoursLookbackTables, bandLabel, scoreEstimates } from '../core/index.mjs';
+import { hoursLookback, hoursLookbackTables, bandLabel, scoreEstimates, quantile } from '../core/index.mjs';
 
 const { values: o } = parseArgs({ options: { snapshot: { type: 'string' }, xlsx: { type: 'string' } } });
 loadEnv();
@@ -62,6 +62,23 @@ const bandTable = (title, bands, note) => {
 };
 bandTable('Labor against price, by price band', R.bands, `"Typical" is the median work order. The allowance is the labor dollars the cost model leaves: ${pc(cost.cogs_share)} of price less the greater of the material reserve or the WO's POs.`);
 if (R.lastYear) bandTable(`The same, ${R.lastYear} only`, R.bandsLastYear, `Work orders shipped (or started) in ${R.lastYear}.`);
+
+// ---- by job
+L.push('## By job', '');
+L.push(`Each job's finished work orders added up, all of them (including ones under ${money(s.minValue)} or with no shop hours), so WOs priced under their hours can be weighed against ones priced over them. Production WO prices only: install, delivery and contract money outside production WOs are not here; the Margin Board has whole-job margin.`, '');
+const J = R.jobs, big = J.filter((j) => j.value >= 100000), pool = (xs, k) => xs.reduce((t, j) => t + j[k], 0);
+if (big.length) {
+  const bl = pool(big, 'labor'), ba = pool(big, 'allowance');
+  let line = `Jobs with at least $100,000 of finished WOs: ${big.length}; ${big.filter((j) => j.labor > j.allowance).length} used more labor than the allowance; together labor ÷ allowance ${f2(bl / ba)}.`;
+  if (s.smallUnder != null) {
+    const sv = big.reduce((t, j) => t + j.smallShare * j.value, 0), rest = big.map((j) => j.vsAllowanceWithoutSmall).filter(Number.isFinite);
+    line += ` WOs under ${money(s.smallUnder)} are ${pc(sv / pool(big, 'value'))} of their price; the typical job without them is at ${f2(quantile(rest, 0.5))}.`;
+  }
+  L.push(line, '');
+}
+L.push(`| Job | Finished | Open | Done | Price | Labor ÷ price | Labor ÷ allowance |${s.smallUnder != null ? ` Without WOs under ${money(s.smallUnder)} |` : ''}`, `|---|---|---|---|---|---|---|${s.smallUnder != null ? '---|' : ''}`);
+for (const j of J) L.push(`| ${j.projectName.replace(/\|/g, '/')} | ${j.finished} | ${j.open} | ${pc(j.doneShare)} | ${money(j.value)} | ${pc(j.laborShare)} | ${f2(j.vsAllowance)} |${s.smallUnder != null ? ` ${f2(j.vsAllowanceWithoutSmall)} |` : ''}`);
+L.push('');
 
 // ---- estimates against actuals
 L.push('## Estimates against actual hours', '');

@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { quantile, poTotals, laborAllowance, lookbackRows, lookbackSample, fitFixedPlusRate, leaveOneProjectOut,
-  bandSummary, scoreEstimates, bandOf, bandLabel, hoursLookbackSettings, hoursLookbackTables } from '../core/index.mjs';
+  bandSummary, scoreEstimates, bandOf, bandLabel, hoursLookbackSettings, hoursLookbackTables, jobSummary } from '../core/index.mjs';
 
 const money = (v) => ({ Value: v });
 const wo = (n, proj, value, extra = {}) => ({ Type: 'Production', Name: { DisplayName: extra.name || `[${n}]` }, SequenceIdentifier: { DisplayName: n },
@@ -94,7 +94,7 @@ test('price bands', () => {
 
 test('lookback settings from assumptions', () => {
   const s = hoursLookbackSettings({ estimating: { hours_lookback: { min_value: 500, bands: [5000] } }, job_fixes: { hours_lookback_exclude: { 'P-9': 'retail' } } });
-  assert.deepEqual(s, { minValue: 500, fitMax: Infinity, edges: [5000], sheetId: null, exclude: { 'P-9': 'retail' } });
+  assert.deepEqual(s, { minValue: 500, fitMax: Infinity, edges: [5000], sheetId: null, smallUnder: null, exclude: { 'P-9': 'retail' } });
   assert.deepEqual(hoursLookbackSettings({ estimating: { hours_lookback: { min_value: 1, fit_max_value: 9, bands: [], sheet_id: 'X' } } }).exclude, {});
 });
 
@@ -104,14 +104,33 @@ test('lookback tables: one row per sampled WO, columns line up, blanks are null'
   const rep = { asOf: '2026-06-01', settings: hoursLookbackSettings(A), cost: { cogs_share: 0.6, reserve_share: 0.1 }, rates: { drafting: 75, other: 50 }, settledDays: 14,
     sample: [{ wo: 'W2', project: 'P-1', projectName: 'P-1_JOB', name: 'B', pm: 'PM', year: '2026', value: 8000, po: 0, shop: 100, draft: 0, hours: 100, labor: 5000, allowance: 4000 },
       { wo: 'W1', project: 'P-2', projectName: 'P-2_JOB', name: 'A', pm: 'PM', year: null, value: 3000, po: 0, shop: 40, draft: 4, hours: 44, labor: 2300, allowance: 0 }],
-    curve: { W2: 90 }, fit: null, projects: 2, bands: [], bandsLastYear: [], lastYear: null,
+    curve: { W2: 90 }, fit: null, jobs: [], projects: 2, bands: [], bandsLastYear: [], lastYear: null,
     leftOut: [{ wo: 'W9', projectName: 'P-9_JOB', name: 'C', value: 900, shop: 3, why: 'job left out: retail' }] };
-  const [readme, wo, bands, left] = hoursLookbackTables(rep);
+  const [readme, wo, bands, jobs, left] = hoursLookbackTables(rep);
+  assert.equal(jobs.name, 'By job'); assert.equal(jobs.columns.length, 13);
   assert.equal(readme.name, 'Read me'); assert.ok(readme.text[0][1]);
   assert.deepEqual(wo.rows.map((r) => r[1]), ['W1', 'W2']);
-  for (const t of [wo, bands, left]) t.rows.forEach((r) => assert.equal(r.length, t.columns.length, t.name));
+  for (const t of [wo, bands, jobs, left]) t.rows.forEach((r) => assert.equal(r.length, t.columns.length, t.name));
   const [w1, w2] = wo.rows;
   assert.equal(w1[4], null); assert.equal(w1[6], 'under $5k'); assert.equal(w1[13], null); assert.equal(w1[14], null);
   assert.equal(w2[6], '$5k–$20k'); assert.equal(w2[13], 1.25); assert.equal(w2[14], 90); assert.equal(w2[15], 100 / 90);
   assert.deepEqual(left.rows, [['P-9_JOB', 'W9', 'C', 900, 3, 'job left out: retail']]);
+});
+
+test('job summary: every finished WO counted, open ones only for share done, small WOs split out', () => {
+  const r = (wo, project, value, labor, allowance, settled = true, extra = {}) => ({ wo, project, projectName: project + '_JOB', pm: extra.pm || 'A', value, labor, allowance,
+    shop: labor / 50, draft: 0, settled });
+  const rows = [r('1', 'P', 2000, 3000, 1000), r('2', 'P', 20000, 8000, 10000, true, { pm: 'B' }), r('3', 'P', 300, 0, 150, true, { pm: 'B' }), r('4', 'P', 10000, 500, 5000, false),
+    r('5', 'Q', 5000, 100, 2500, false)];
+  const [j, ...rest] = jobSummary(rows, 5000);
+  assert.equal(rest.length, 0, 'job with nothing finished left out');
+  assert.equal(j.finished, 3); assert.equal(j.open, 1); assert.equal(j.pm, 'B');
+  assert.equal(j.value, 22300); assert.equal(j.doneShare, 22300 / 32300);
+  assert.equal(j.labor, 11000); assert.equal(j.allowance, 11150); assert.equal(j.overAllowance, -150);
+  assert.equal(j.small, 2); assert.equal(j.smallShare, 2300 / 22300); assert.equal(j.vsAllowanceWithoutSmall, 0.8);
+  assert.equal(jobSummary(rows, null)[0].vsAllowanceWithoutSmall, null);
+  const [t] = [hoursLookbackTables({ asOf: 'x', settings: { ...hoursLookbackSettings({ estimating: { hours_lookback: { min_value: 500, bands: [5000], small_wo_under: 5000 } } }) },
+    cost: { cogs_share: 0.6, reserve_share: 0.1 }, rates: { drafting: 75, other: 50 }, settledDays: 14, sample: [], curve: {}, fit: null, projects: 0, bands: [], bandsLastYear: [],
+    lastYear: null, leftOut: [], jobs: [j] })[3]];
+  assert.equal(t.columns.length, 16); assert.equal(t.rows[0].length, 16); assert.equal(t.columns[13].header, 'WOs under $5k');
 });

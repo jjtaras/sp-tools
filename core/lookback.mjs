@@ -124,6 +124,34 @@ export function bandSummary(rows, edges) {
 }
 
 /**
+ * Totals per job, so work orders priced under their hours can be weighed against ones priced over them.
+ * rows: lookbackRows() for the jobs to show (excluded jobs already removed), finished and not. Only finished
+ * (settled) WOs are totalled, all of them: a price moved onto a WO with no shop hours, or under the sample's
+ * minimum, still counts here. Jobs with no finished WO are left out. smallUnder: a price; WOs below it are
+ * also reported on their own (null for none).
+ */
+export function jobSummary(rows, smallUnder) {
+  const out = [];
+  for (const proj of new Set(rows.map((r) => r.project))) {
+    const all = rows.filter((r) => r.project === proj), f = all.filter((r) => r.settled);
+    if (!f.length) continue;
+    const tot = (k, xs = f) => sum(xs.map((r) => r[k] || 0));
+    const pms = {};
+    for (const r of f) if (r.pm) pms[r.pm] = (pms[r.pm] || 0) + 1;
+    const value = tot('value'), labor = tot('labor'), allowance = tot('allowance'), allValue = tot('value', all);
+    const small = smallUnder == null ? null : f.filter((r) => r.value < smallUnder);
+    const rest = small && { labor: labor - tot('labor', small), allowance: allowance - tot('allowance', small) };
+    out.push({ project: proj, projectName: f[0].projectName, pm: Object.keys(pms).sort((a, b) => pms[b] - pms[a] || a.localeCompare(b))[0] || '',
+      finished: f.length, open: all.length - f.length, doneShare: allValue > 0 ? value / allValue : null,
+      value, shop: tot('shop'), draft: tot('draft'), labor, allowance,
+      laborShare: value > 0 ? labor / value : null, vsAllowance: allowance > 0 ? labor / allowance : null, overAllowance: labor - allowance,
+      small: small ? small.length : null, smallShare: small && value > 0 ? tot('value', small) / value : null,
+      vsAllowanceWithoutSmall: rest && rest.allowance > 0 ? rest.labor / rest.allowance : null });
+  }
+  return out.sort((a, b) => b.value - a.value || a.projectName.localeCompare(b.projectName));
+}
+
+/**
  * How well one estimate predicted actual hours. pairs = [{ est, actual }]; pairs with either side ≤ 0 are
  * left out. ratio = actual ÷ estimate (above 1: took longer than estimated).
  */
@@ -154,13 +182,13 @@ export function bandOf(value, edges) {
 
 /**
  * The lookback settings from assumptions shaped like the boards' ASSUMPTIONS ({ ...values, job_fixes }):
- * estimating.hours_lookback { min_value, fit_max_value, bands, sheet_id } and
+ * estimating.hours_lookback { min_value, fit_max_value, bands, sheet_id, small_wo_under } and
  * job_fixes.hours_lookback_exclude { projectNumber: reason }.
  */
 export function hoursLookbackSettings(A) {
   const h = A.estimating.hours_lookback;
   return { minValue: h.min_value, fitMax: h.fit_max_value == null ? Infinity : h.fit_max_value, edges: h.bands, sheetId: h.sheet_id || null,
-    exclude: (A.job_fixes && A.job_fixes.hours_lookback_exclude) || {} };
+    smallUnder: h.small_wo_under == null ? null : h.small_wo_under, exclude: (A.job_fixes && A.job_fixes.hours_lookback_exclude) || {} };
 }
 
 /**
@@ -190,7 +218,8 @@ export function hoursLookback(raw, A, asOf) {
     why: r.excluded ? `job left out: ${r.excluded}` : r.value < s.minValue ? `priced under ${money(s.minValue)}` : 'no shop hours (outsourced or bought in, usually)' }));
   return { asOf, settings: s, cost, rates, settledDays, rows, sample, fitSet, fit, fitAll, curve, allowPerK, crossover,
     projects: new Set(sample.map((r) => r.project)).size, bands: bandSummary(sample, s.edges), lastYear,
-    bandsLastYear: lastYear ? bandSummary(sample.filter((r) => r.year === lastYear), s.edges) : [], finished, leftOut };
+    bandsLastYear: lastYear ? bandSummary(sample.filter((r) => r.year === lastYear), s.edges) : [], finished, leftOut,
+    jobs: jobSummary(rows.filter((r) => !r.excluded), s.smallUnder) };
 }
 
 const USD = '"$"#,##0', HRS = '#,##0.0', PCT = '0%', X2 = '0.00', INT = '#,##0';
@@ -217,6 +246,9 @@ export function hoursLookbackTables(rep) {
     text.push([`"Curve hours" on each work order comes from a curve fitted without that WO's job, so no job is used to predict itself. It is blank for work orders priced at ${money(s.fitMax)} or more.`]);
     text.push(['The curve gives a typical value, not a promise: any single work order can land far from it.']);
   }
+  text.push(['']);
+  text.push([`By job: each job's finished work orders added up, all of them (including ones under ${money(s.minValue)} or with no shop hours), so a work order priced under its hours can be weighed against one priced over them. Commercial and retail jobs are left out. "Share done" is the finished work orders' share of the job's production WO prices.`]);
+  text.push(['By job counts production work order prices only: install, delivery, and contract money not on a production work order are not included. The Margin Board shows whole-job margin against the billing contract value.']);
   const col = (header, width, format) => ({ header, width, format: format || null });
   const wo = { name: 'Work orders', columns: [col('Job', 34), col('WO', 16), col('Name', 40), col('PM', 16), col('Year', 7), col('Price', 11, USD),
     col('Price band', 13), col('POs on the WO', 11, USD), col('Shop hours', 9, HRS), col('Drafting hours', 9, HRS), col('Labor $', 11, USD),
@@ -230,7 +262,14 @@ export function hoursLookbackTables(rep) {
   const bands = { name: 'By price band', columns: [col('Years', 10), col('Price band', 14), col('WOs', 7), col('Jobs', 7), col('Labor ÷ price, typical WO', 12, PCT),
     col('Labor ÷ price, all together', 12, PCT), col('Share of WOs over the allowance', 12, PCT), col('Labor ÷ allowance, typical WO', 12, X2), col('Typical hours', 10, INT)],
   rows: [...rep.bands.map(bandRow('All')), ...rep.bandsLastYear.map(bandRow(rep.lastYear))] };
+  const sm = s.smallUnder != null, under = sm ? `WOs under ${kMoney(s.smallUnder)}` : '';
+  const jobs = { name: 'By job', columns: [col('Job', 34), col('PM', 16), col('Finished WOs', 9, INT), col('Open WOs', 8, INT), col('Share done', 8, PCT),
+    col('Price, finished WOs', 12, USD), col('Shop hours', 9, INT), col('Drafting hours', 9, INT), col('Labor $', 11, USD), col('Labor ÷ price', 9, PCT),
+    col('Cost-model labor allowance', 12, USD), col('Labor ÷ allowance', 10, X2), col('Labor over (+) or under (−) the allowance', 13, USD),
+    ...(sm ? [col(under, 9, INT), col(`Share of price in ${under}`, 11, PCT), col(`Labor ÷ allowance without ${under}`, 12, X2)] : [])],
+  rows: rep.jobs.map((j) => [j.projectName, j.pm, j.finished, j.open, j.doneShare, j.value, j.shop, j.draft, j.labor, j.laborShare, j.allowance,
+    j.vsAllowance, j.overAllowance, ...(sm ? [j.small, j.smallShare, j.vsAllowanceWithoutSmall] : [])]) };
   const left = { name: 'Left out', columns: [col('Job', 34), col('WO', 16), col('Name', 40), col('Price', 11, USD), col('Shop hours', 9, HRS), col('Why', 50)],
     rows: [...rep.leftOut].sort((a, b) => a.wo.localeCompare(b.wo)).map((r) => [r.projectName, r.wo, r.name, r.value, r.shop, r.why]) };
-  return [{ name: 'Read me', text }, wo, bands, left];
+  return [{ name: 'Read me', text }, wo, bands, jobs, left];
 }
