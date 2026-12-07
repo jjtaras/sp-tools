@@ -6,12 +6,14 @@
 //   npm run lookback -- --snapshot <name>  a frozen fixture snapshot
 //
 // Settings: $SP_CONFIG_DIR/estimating/lookback.yaml (price bands, minimum price, projects left out).
-// Writes $SP_CONFIG_DIR/estimating/lookback/<date>.md. Like calibrate, it changes nothing: a new
-// forecast curve goes through assumptions.yaml and its CHANGELOG, by the owner.
+// Writes $SP_CONFIG_DIR/estimating/lookback/<date>.md, and <date>.xlsx: the work-order list to share
+// with estimating. Like calibrate, it changes nothing: a new forecast curve goes through
+// assumptions.yaml and its CHANGELOG, by the owner.
 import { readdirSync, readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import YAML from 'yaml';
+import ExcelJS from 'exceljs';
 import { configDir, loadEnv } from '../lib/env.mjs';
 import { loadAssumptions } from '../lib/assumptions.mjs';
 import { loadEstimatingData } from '../lib/estimating-data.mjs';
@@ -119,9 +121,74 @@ for (const r of [...S].sort((a, b) => a.wo.localeCompare(b.wo))) {
 }
 L.push('', '"Curve h" is the curve fitted without this work order\'s project.', '');
 
+// ---- spreadsheet: the work-order list, to share with estimating
+const wb = new ExcelJS.Workbook();
+wb.creator = 'sp-tools lookback';
+const bandOf = (v) => {
+  const i = edges.findIndex((e) => v < e);
+  return band({ lo: i === -1 ? edges[edges.length - 1] : i === 0 ? -Infinity : edges[i - 1], hi: i === -1 ? Infinity : edges[i] });
+};
+const addSheet = (name, cols) => {
+  const ws = wb.addWorksheet(name, { views: [{ state: 'frozen', ySplit: 1 }] });
+  ws.columns = cols.map(([header, key, width, numFmt]) => ({ header, key, width, style: numFmt ? { numFmt } : {} }));
+  ws.getRow(1).font = { bold: true };
+  ws.getRow(1).alignment = { wrapText: true, vertical: 'top' };
+  ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1, column: cols.length } };
+  return ws;
+};
+const USD = '"$"#,##0', H = '#,##0.0', PCT = '0%', X = '0.00';
+
+const read = wb.addWorksheet('Read me');
+read.getColumn(1).width = 110;
+[
+  [`Finished work orders: hours vs price (${D.asOf})`, { bold: true, size: 14 }],
+  [`${S.length} finished residential work orders from ${projects(S)} jobs, from Innergy timesheets and WO prices as of ${D.asOf}.`],
+  [''],
+  [`What counts: production work orders that are Completed or Closed in Innergy, with no hours booked for ${V.estimating.settled_after_days} days, priced at least ${money(minValue)}, with shop hours. Commercial and retail jobs are left out (see the "Left out" tab).`],
+  ['Hours: timesheet hours by labor item. Shop hours = CNC + fabrication + finishing. Drafting hours are separate. Overhead (PM, admin, foreman) is not counted.'],
+  [`Labor $: shop hours at $${rates.other}/h plus drafting hours at $${rates.drafting}/h.`],
+  [`Cost-model labor allowance: the labor dollars the cost model leaves for a WO, ${pc(cost.cogs_share)} of the price less the greater of a ${pc(cost.reserve_share)} material reserve or the POs on the WO.`],
+  [''],
+  [`Hours from price: labor hours ≈ ${f1(fit.fixed)} h per work order + ${f2(fit.perK)} h per $1,000 of price, fitted to the typical (median) work order priced under ${money(fitMax)}. The cost model allows ${f2(allowPerK)} h per $1,000 and nothing fixed${crossover ? `, so the two cross at about ${money(Math.round(crossover / 500) * 500)}` : ''}.`],
+  [`"Curve hours" on each work order comes from a curve fitted without that WO's job, so no job is used to predict itself. It is blank for work orders priced at ${money(fitMax)} or more.`],
+  ['The curve gives a typical value, not a promise: actual hours fall within ±33% of it on about a third of work orders.'],
+].forEach(([t, font]) => {
+  const r = read.addRow([t]);
+  r.alignment = { wrapText: true, vertical: 'top' };
+  if (font) r.font = font;
+});
+
+const ws = addSheet('Work orders', [['Job', 'job', 34], ['WO', 'wo', 16], ['Name', 'name', 40], ['PM', 'pm', 16], ['Year', 'year', 7],
+  ['Price', 'value', 11, USD], ['Price band', 'band', 13], ['POs on the WO', 'po', 11, USD], ['Shop hours', 'shop', 9, H], ['Drafting hours', 'draft', 9, H],
+  ['Labor $', 'labor', 11, USD], ['Labor ÷ price', 'share', 9, PCT], ['Cost-model labor allowance', 'allowance', 12, USD], ['Labor ÷ allowance', 'vsAllow', 10, X],
+  ['Curve hours', 'curve', 9, '#,##0'], ['Actual hours ÷ curve', 'vsCurve', 10, X]]);
+for (const r of [...S].sort((a, b) => a.value - b.value || a.wo.localeCompare(b.wo))) {
+  ws.addRow({ job: r.projectName, wo: r.wo, name: r.name, pm: r.pm, year: r.year ? Number(r.year) : null, value: r.value, band: bandOf(r.value), po: r.po,
+    shop: r.shop, draft: r.draft, labor: r.labor, share: r.labor / r.value, allowance: r.allowance, vsAllow: r.allowance > 0 ? r.labor / r.allowance : null,
+    curve: lopo[r.wo] ?? null, vsCurve: lopo[r.wo] ? r.hours / lopo[r.wo] : null });
+}
+
+const bs = addSheet('By price band', [['Years', 'yrs', 10], ['Price band', 'band', 14], ['WOs', 'n', 7], ['Jobs', 'projects', 7], ['Labor ÷ price, typical WO', 'med', 12, PCT],
+  ['Labor ÷ price, all together', 'pooled', 12, PCT], ['Share of WOs over the allowance', 'over', 12, PCT], ['Labor ÷ allowance, typical WO', 'vs', 12, X],
+  ['Typical hours', 'hrs', 10, '#,##0']]);
+for (const [yrs, rs] of [['All', S], ...(last ? [[last, S.filter((r) => r.year === last)]] : [])]) {
+  for (const b of bandSummary(rs, edges)) {
+    bs.addRow({ yrs, band: band(b), n: b.n, projects: b.projects, med: b.medianLaborShare, pooled: b.pooledLaborShare, over: b.overAllowance, vs: b.medianVsAllowance, hrs: b.medianHours });
+  }
+}
+
+const lo = addSheet('Left out', [['Job', 'job', 34], ['WO', 'wo', 16], ['Name', 'name', 40], ['Price', 'value', 11, USD], ['Shop hours', 'shop', 9, H], ['Why', 'why', 50]]);
+for (const r of finished.filter((x) => !S.includes(x)).sort((a, b) => a.wo.localeCompare(b.wo))) {
+  lo.addRow({ job: r.projectName, wo: r.wo, name: r.name, value: r.value, shop: r.shop,
+    why: r.excluded ? `job left out: ${r.excluded}` : r.value < minValue ? `priced under ${money(minValue)}` : 'no shop hours (outsourced or bought in, usually)' });
+}
+
 const outDir = path.join(configDir(), 'estimating', 'lookback');
 mkdirSync(outDir, { recursive: true });
 const out = path.join(outDir, `${D.asOf}${o.snapshot ? '-snapshot-' + o.snapshot : ''}.md`);
 writeFileSync(out, L.join('\n') + '\n');
+const xlsx = out.replace(/\.md$/, '.xlsx');
+await wb.xlsx.writeFile(xlsx);
 console.log(`${S.length} finished work orders from ${projects(S)} projects. Report: ${out}`);
+console.log(`  work-order list: ${xlsx}`);
 console.log(`  curve (under ${money(fitMax)}, ${F.length} WOs): ${f1(fit.fixed)} h per WO + ${f2(fit.perK)} h per $1,000; cost model allows ${f2(allowPerK)} h per $1,000${crossover ? `; crossover ${money(crossover)}` : ''}`);
