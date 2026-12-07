@@ -16,8 +16,16 @@ test('shop areas by labor item', () => {
 test('actuals per WO: areas, pending, last date; overhead left out', () => {
   const a = woActuals([ts('W1', '002 - CNC', '02:00:00', '2026-01-02'), ts('W1', '003 - FABRICATION: Wood Shop', '10:30:00', '2026-01-05', 'Pending'),
     ts('W1', 'FOREMAN', '05:00:00', '2026-01-20'), ts('W2', '004 - Finishing', '01:00:00', '2026-01-03')], rules);
-  assert.deepEqual(a.W1, { cnc: 2, fab: 10.5, fin: 0, other: 0, pending: 10.5, last: '2026-01-05' });
+  assert.deepEqual(a.W1, { cnc: 2, fab: 10.5, fin: 0, other: 0, draft: 0, pending: 10.5, last: '2026-01-05' });
   assert.equal(a.W2.fin, 1);
+});
+
+test('actuals per WO: drafting hours counted separately (and in other)', () => {
+  const d = { ...ts('W3', '001 - Drafting/Engineering', '03:00:00', '2026-01-02'), EmployeeDepartment: '3 - Drafting' };
+  const a = woActuals([d, ts('W3', '003 - FABRICATION: Wood Shop', '01:00:00', '2026-01-02')], rules);
+  assert.equal(a.W3.draft, 3);
+  assert.equal(a.W3.other, 3);
+  assert.equal(a.W3.fab, 1);
 });
 
 test('settled needs Completed and a quiet period', () => {

@@ -34,7 +34,7 @@ CHANGELOG.md             # engine changes
 
 Each board is assembled from `core/`, `apps/<app>/src/` (code + page), and one generated file, `assumptions.js`, built from SP's `sp-tools-config/assumptions.yaml` (checked against `model/schema.yaml`). Neither code nor pages contain SP numbers. `npm test` runs that same assembly, so what's tested is what deploys.
 
-Commands: `npm test` · `npm run build` · `npm run fixture:record` then `npm run fixture:freeze -- <name>` · `npm run fixture:accept -- <name> [--yes]` for an intended output change · `node scripts/page-check.mjs <snapshot> <out-dir>` to render both pages for comparison.
+Commands: `npm test` · `npm run build` · `npm run fixture:record` then `npm run fixture:freeze -- <name>` · `npm run fixture:accept -- <name> [--yes]` for an intended output change · `node scripts/page-check.mjs <snapshot> <out-dir>` to render both pages for comparison · `npm run calibrate` / `npm run lookback` for the estimating reports (written to SP's `estimating/`).
 
 ## Rules
 
@@ -76,6 +76,14 @@ Goal: a tool Jeffrey hands to SP's three other PMs so they make their own produc
 - **Finish page (2026-11-11):** Jeffrey: finishes vary by job (1517 mostly shop primed; 1516 mixed; often PF interiors + lacquered exteriors), and most RECSETs now carry a finish-map page. `recset._finish_map` finds it by its swatch key; callouts naming surface + code set the surfaces, else colour location per view (1516 Library: PT01 on east elevation → "AT EAST ELEVATION; ELSEWHERE SHOP PRIMED", warned). Checked on 1516 Library, Study, Towel Station, Penthouse; no change on other jobs.
 - **Done 2026-11-11 (later):** RECSET found from the WO (`find_recset.py`; launcher shows it, PM can override; output folder found too; never overwrites, writes `(2)`). Data issue for Jeffrey: 1517's only `[P-26-1007-005p]` file is the range hood drawing (`…FX10501_KITCHEN_RANGE HOOD…`), which is WO 026p.
 - **Next:** the Windows app (PM's own key in Credential Manager, CHECKLIST_USER at setup, hours typed by the PM); pilot with one PM.
+
+## In progress: hours from price, for the tracker forecast (as of 2026-12-07)
+
+Goal: use finished WOs to estimate a WO's hours early, before any take-off, so the Production Tracker forecasts better than today's flat value rule. Background (Jeffrey): WO prices come from estimating's take-offs (Chris and Martin); PM checklist hours are best guesses; misbooking is rare (QR codes on checklists and drawings); SP is moving to high-end residential, so commercial and retail jobs are left out (SP's `estimating/lookback.yaml`).
+
+- **Done:** `npm run lookback`. 2026-12-07, live: 249 finished residential WOs from 56 projects. Labor hours ≈ 24 h per WO + 8.7 h per $1,000 (fitted under $60k; the largest WOs flatten a straight line). The cost model allows 10 h per $1,000 with nothing fixed, so WOs under about $18.5k run over and larger ones under. PM checklist hours run about 1.7–2.4× low; Innergy planned about 1.6× low.
+- **Sent 2026-12-07:** Jeffrey shared the fixed-hours finding with estimating (Slack). Asked: does the take-off have a fixed labor amount per WO, and is a price ever carried on a different WO than its hours? **Waiting on their answers.**
+- **Next, after that:** owner decision on making the curve an assumption (`assumptions.yaml` + CHANGELOG), then use it in the tracker for WOs with no take-off estimate (take-off hours per phase win where a record has them; estimate records bundled at deploy, like assumptions).
 
 ## Paused: automated take-off (as of 2026-11-10)
 

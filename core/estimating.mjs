@@ -14,7 +14,8 @@ export function shopArea(laborItemName) {
 
 /**
  * Actual hours per work order and area, from timesheets. Overhead (by the shared labor rules) is
- * left out. Returns { [wo]: { cnc, fab, fin, other, pending, last } }, last = latest entry date.
+ * left out. Returns { [wo]: { cnc, fab, fin, other, draft, pending, last } }, last = latest entry date;
+ * draft = drafting hours by the shared labor rules (also counted in other).
  */
 export function woActuals(timesheets, rules, wos) {
   const want = wos ? new Set(wos) : null;
@@ -22,10 +23,12 @@ export function woActuals(timesheets, rules, wos) {
   for (const t of timesheets) {
     const wo = t.WorkOrderNumber;
     if (!wo || (want && !want.has(wo))) continue;
-    if (classifyLabor(t.LaborItemName, t.EmployeeDepartment, rules) === 'overhead') continue;
-    const a = (out[wo] ||= { cnc: 0, fab: 0, fin: 0, other: 0, pending: 0, last: null });
+    const kind = classifyLabor(t.LaborItemName, t.EmployeeDepartment, rules);
+    if (kind === 'overhead') continue;
+    const a = (out[wo] ||= { cnc: 0, fab: 0, fin: 0, other: 0, draft: 0, pending: 0, last: null });
     const h = durationHours(t.ActivityDuration);
     a[shopArea(t.LaborItemName) || 'other'] += h;
+    if (kind === 'drafting') a.draft += h;
     if (t.ActivityStatus !== 'Approved') a.pending += h;
     const d = String(t.ActivityDate || '').slice(0, 10);
     if (d && (!a.last || d > a.last)) a.last = d;

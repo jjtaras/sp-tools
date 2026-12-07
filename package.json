@@ -15,7 +15,8 @@
     "fixture:accept": "node scripts/accept-change.mjs",
     "deploy": "node scripts/deploy.mjs",
     "rollback": "node scripts/rollback.mjs",
-    "calibrate": "node scripts/calibrate.mjs"
+    "calibrate": "node scripts/calibrate.mjs",
+    "lookback": "node scripts/lookback.mjs"
   },
   "devDependencies": {
     "esbuild": "0.28.2",

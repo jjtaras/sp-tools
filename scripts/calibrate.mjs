@@ -11,11 +11,10 @@
 import { readdirSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { configDir, requireEnv, loadEnv } from '../lib/env.mjs';
+import { configDir, loadEnv } from '../lib/env.mjs';
 import { loadAssumptions } from '../lib/assumptions.mjs';
-import { innergyClient } from '../adapters/innergy/client.mjs';
-import { readJson } from '../tests/lib/fixture.mjs';
-import { laborRules, monthsThrough, woActuals, calibrate } from '../core/index.mjs';
+import { loadEstimatingData } from '../lib/estimating-data.mjs';
+import { laborRules, woActuals, calibrate } from '../core/index.mjs';
 
 const { values: o } = parseArgs({ options: { snapshot: { type: 'string' } } });
 loadEnv();
@@ -28,30 +27,7 @@ const records = readdirSync(recDir).filter((f) => f.endsWith('.json')).map((f) =
 if (!records.length) throw new Error(`No estimate records in ${recDir}`);
 
 // ---- Innergy: work orders (status, names), labor items, timesheets
-let workOrders, labors, timesheets, asOf, source;
-if (o.snapshot) {
-  const dir = path.join(configDir(), 'fixtures', o.snapshot);
-  const m = readJson(path.join(dir, 'innergy-margin.json'));
-  ({ workOrders, labors, timesheets } = m);
-  asOf = readJson(path.join(dir, 'meta.json')).today;
-  source = `fixture snapshot ${o.snapshot}`;
-} else {
-  const api = innergyClient({ apiKey: requireEnv('INNERGY_API_KEY'), baseUrl: process.env.INNERGY_BASE_URL || undefined });
-  const json = (r, p) => { if (r.status !== 200) throw new Error(`Innergy ${p} returned ${r.status}`); return JSON.parse(r.text); };
-  workOrders = [];
-  for (let skip = 0; ; skip += 500) {
-    const p = `/api/v2-unstable/project-management/work-orders?take=500&skip=${skip}&requireTotalCount=true`;
-    const page = json(await api.get(p, { followRedirects: false }), p);
-    workOrders = workOrders.concat(page.data || []);
-    if (!page.data || page.data.length < 500) break;
-  }
-  const l = json(await api.get('/api/labors', { followRedirects: false }), '/api/labors');
-  labors = l.Items || l;
-  const paths = monthsThrough(A.values.innergy.timesheets_start, new Date()).map((m) => `/api/timeTracking/${m[0]}/${m[1]}`);
-  timesheets = (await api.getAll(paths, { followRedirects: false })).flatMap((r, i) => [].concat(json(r, paths[i])));
-  asOf = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/New_York' }).format(new Date());
-  source = `live Innergy, ${new Date().toISOString()}`;
-}
+const { workOrders, labors, timesheets, asOf, source } = await loadEstimatingData(A, { snapshot: o.snapshot });
 const byWo = Object.fromEntries(workOrders.map((w) => [w.SequenceIdentifier && w.SequenceIdentifier.DisplayName, w]));
 const status = Object.fromEntries(Object.entries(byWo).map(([k, w]) => [k, w.WorkflowStatus]));
 const actuals = woActuals(timesheets, laborRules(labors, A.values.labor), records.map((r) => r.work_order));

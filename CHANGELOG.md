@@ -9,6 +9,10 @@ Changes to the sp-tools engine and tooling. App changes go in `apps/<app>/CHANGE
   - `core/estimating.mjs`: shop areas, actuals per WO, the settled test (Completed + quiet N days), and rate evidence (fab by build type, showpiece multiplier, CNC formula, primer).
   - `npm run calibrate`: compares records with live or snapshot timesheets and writes a dated report to `sp-tools-config/estimating/calibration/`.
 - Assumption `estimating.settled_after_days`.
+- **Lookback** (`npm run lookback`): actual hours on every finished production work order against its price and the estimates made for it (cost-model allowance, Innergy planned hours, checklist hours by estimator, take-off), by price band, plus a fixed + per-$1,000 line fitted to the median that predicts hours from price alone (each project scored with a line fitted without it). Settings in SP's `estimating/lookback.yaml` (minimum price, fit range, bands, projects left out); report to `estimating/lookback/<date>.md`. Changes nothing.
+  - `core/lookback.mjs`: `lookbackRows`, `lookbackSample`, `poTotals`, `laborAllowance`, `fitFixedPlusRate`, `leaveOneProjectOut`, `bandSummary`, `scoreEstimates`, `quantile`.
+  - `woActuals` also returns drafting hours (`draft`; still counted in `other`).
+  - `lib/estimating-data.mjs`: the Innergy pull (live or snapshot) shared by calibrate and lookback. Calibrate output unchanged.
 - `tools/checklist/`: the production checklist tool moved into the repo (Python). Settings come from `.env` and SP's `checklist/` config (people, defaults, template); the credential file is no longer used. Behavior unchanged: a regenerated checklist matched the original in 80 of 82 fields, all hours identical.
 
 ## 1.3.1 (2026-11-10)
