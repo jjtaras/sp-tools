@@ -1,8 +1,8 @@
 // Lookback: actual hours on finished work orders against their price and the estimates made for them.
 // Pure functions: Innergy work orders + timesheet actuals in, comparison rows and summaries out.
 import { amount } from './innergy.mjs';
-import { laborCost } from './labor.mjs';
-import { settledStatus } from './estimating.mjs';
+import { laborCost, laborRules } from './labor.mjs';
+import { settledStatus, woActuals } from './estimating.mjs';
 
 const sum = (xs) => xs.reduce((s, x) => s + x, 0);
 const d10 = (x) => (x && (x.date || x.dateTime) ? String(x.date || x.dateTime).slice(0, 10) : null);
@@ -133,4 +133,104 @@ export function scoreEstimates(pairs) {
   const r = p.map((x) => x.actual / x.est), within = (k) => r.filter((x) => x <= k && x >= 1 / k).length / r.length;
   return { n: p.length, pooled: sum(p.map((x) => x.actual)) / sum(p.map((x) => x.est)), median: quantile(r, 0.5),
     q1: quantile(r, 0.25), q3: quantile(r, 0.75), within33: within(1.33), within2x: within(2) };
+}
+
+// ---------------------------------------------------------------- the whole lookback, for reports and sheets
+
+const money = (x) => '$' + Math.round(x).toLocaleString('en-US');
+const kMoney = (x) => (x >= 1000 ? '$' + (Math.round(x / 100) / 10).toLocaleString('en-US') + 'k' : money(x));
+const pct = (x) => Math.round(x * 100) + '%';
+
+/** "under $2.5k", "$2.5k–$5k", "$40k and up" for a bandSummary() band ({ lo, hi }). */
+export function bandLabel(b) {
+  return b.lo === -Infinity ? `under ${kMoney(b.hi)}` : b.hi === Infinity ? `${kMoney(b.lo)} and up` : `${kMoney(b.lo)}–${kMoney(b.hi)}`;
+}
+
+/** The band a price falls in, labelled as bandLabel() does. */
+export function bandOf(value, edges) {
+  const i = edges.findIndex((e) => value < e);
+  return bandLabel({ lo: i === -1 ? edges[edges.length - 1] : i === 0 ? -Infinity : edges[i - 1], hi: i === -1 ? Infinity : edges[i] });
+}
+
+/**
+ * The lookback settings from assumptions shaped like the boards' ASSUMPTIONS ({ ...values, job_fixes }):
+ * estimating.hours_lookback { min_value, fit_max_value, bands, sheet_id } and
+ * job_fixes.hours_lookback_exclude { projectNumber: reason }.
+ */
+export function hoursLookbackSettings(A) {
+  const h = A.estimating.hours_lookback;
+  return { minValue: h.min_value, fitMax: h.fit_max_value == null ? Infinity : h.fit_max_value, edges: h.bands, sheetId: h.sheet_id || null,
+    exclude: (A.job_fixes && A.job_fixes.hours_lookback_exclude) || {} };
+}
+
+/**
+ * Everything the hours-vs-price lookback reports, from one Innergy pull.
+ * @param raw   { workOrders (v2 grid), timesheets, labors, poLines (v2 grid line items) }
+ * @param A     assumptions shaped like the boards' ASSUMPTIONS
+ * @param asOf  'YYYY-MM-DD'
+ */
+export function hoursLookback(raw, A, asOf) {
+  const s = hoursLookbackSettings(A);
+  const cost = { cogs_share: A.cost.cogs_share, reserve_share: A.shop.material_reserve_share };
+  const rates = { drafting: A.labor.rate_drafting, other: A.labor.rate_other };
+  const settledDays = A.estimating.settled_after_days;
+  const rows = lookbackRows(raw.workOrders, woActuals(raw.timesheets, laborRules(raw.labors, A.labor)), poTotals(raw.poLines), {
+    asOf, settledDays, cost, rates, nonshop: new RegExp(A.shop.nonshop_pattern), exclude: s.exclude });
+  const sample = lookbackSample(rows, s.minValue);
+  const fitSet = sample.filter((r) => r.value < s.fitMax);
+  const fit = fitFixedPlusRate(fitSet), fitAll = fitFixedPlusRate(sample);
+  const curve = leaveOneProjectOut(fitSet);
+  // The cost model's allowance in hours per $1,000, when POs stay within the material reserve.
+  const allowPerK = ((cost.cogs_share - cost.reserve_share) * 1000) / rates.other;
+  const crossover = fit && allowPerK > fit.perK ? (fit.fixed / (allowPerK - fit.perK)) * 1000 : null;
+  const years = [...new Set(sample.map((r) => r.year).filter(Boolean))].sort();
+  const lastYear = years.length ? years[years.length - 1] : null;
+  const finished = rows.filter((r) => r.settled);
+  const leftOut = finished.filter((r) => !sample.includes(r)).map((r) => ({ ...r,
+    why: r.excluded ? `job left out: ${r.excluded}` : r.value < s.minValue ? `priced under ${money(s.minValue)}` : 'no shop hours (outsourced or bought in, usually)' }));
+  return { asOf, settings: s, cost, rates, settledDays, rows, sample, fitSet, fit, fitAll, curve, allowPerK, crossover,
+    projects: new Set(sample.map((r) => r.project)).size, bands: bandSummary(sample, s.edges), lastYear,
+    bandsLastYear: lastYear ? bandSummary(sample.filter((r) => r.year === lastYear), s.edges) : [], finished, leftOut };
+}
+
+const USD = '"$"#,##0', HRS = '#,##0.0', PCT = '0%', X2 = '0.00', INT = '#,##0';
+
+/**
+ * The shared hours-vs-price spreadsheet, as tabs that any writer can lay down (exceljs in Node,
+ * SpreadsheetApp on the Margin Board). Read me: { name, text: [[line, bold]] }. Others:
+ * { name, columns: [{ header, width, format }], rows: [[values]] } with null for blank cells.
+ */
+export function hoursLookbackTables(rep) {
+  const { settings: s, fit, cost, rates } = rep, f1 = (x) => (Math.round(x * 10) / 10).toLocaleString('en-US');
+  const text = [
+    [`Finished work orders: hours vs price (data as of ${rep.asOf})`, true],
+    [`${rep.sample.length} finished residential work orders from ${rep.projects} jobs, from Innergy timesheets and WO prices. The Margin Board rewrites this sheet once a day; don't edit it, your changes will be overwritten. Make a copy to work in.`],
+    [''],
+    [`What counts: production work orders that are Completed or Closed in Innergy, with no hours booked for ${rep.settledDays} days, priced at least ${money(s.minValue)}, with shop hours. Commercial and retail jobs are left out (see the "Left out" tab).`],
+    ['Hours: timesheet hours by labor item. Shop hours = CNC + fabrication + finishing. Drafting hours are separate. Overhead (PM, admin, foreman) is not counted.'],
+    [`Labor $: shop hours at $${rates.other}/h plus drafting hours at $${rates.drafting}/h.`],
+    [`Cost-model labor allowance: the labor dollars the cost model leaves for a WO, ${pct(cost.cogs_share)} of the price less the greater of a ${pct(cost.reserve_share)} material reserve or the POs on the WO.`],
+    [''],
+  ];
+  if (fit) {
+    text.push([`Hours from price: labor hours ≈ ${f1(fit.fixed)} h per work order + ${fit.perK.toFixed(2)} h per $1,000 of price, fitted to the typical (median) work order priced under ${money(s.fitMax)}. The cost model allows ${rep.allowPerK.toFixed(2)} h per $1,000 and nothing fixed${rep.crossover ? `, so the two cross at about ${money(Math.round(rep.crossover / 500) * 500)}` : ''}.`]);
+    text.push([`"Curve hours" on each work order comes from a curve fitted without that WO's job, so no job is used to predict itself. It is blank for work orders priced at ${money(s.fitMax)} or more.`]);
+    text.push(['The curve gives a typical value, not a promise: any single work order can land far from it.']);
+  }
+  const col = (header, width, format) => ({ header, width, format: format || null });
+  const wo = { name: 'Work orders', columns: [col('Job', 34), col('WO', 16), col('Name', 40), col('PM', 16), col('Year', 7), col('Price', 11, USD),
+    col('Price band', 13), col('POs on the WO', 11, USD), col('Shop hours', 9, HRS), col('Drafting hours', 9, HRS), col('Labor $', 11, USD),
+    col('Labor ÷ price', 9, PCT), col('Cost-model labor allowance', 12, USD), col('Labor ÷ allowance', 10, X2), col('Curve hours', 9, INT), col('Actual hours ÷ curve', 10, X2)],
+  rows: [...rep.sample].sort((a, b) => a.value - b.value || a.wo.localeCompare(b.wo)).map((r) => {
+    const c = rep.curve[r.wo];
+    return [r.projectName, r.wo, r.name, r.pm, r.year ? Number(r.year) : null, r.value, bandOf(r.value, s.edges), r.po, r.shop, r.draft, r.labor,
+      r.labor / r.value, r.allowance, r.allowance > 0 ? r.labor / r.allowance : null, c == null ? null : c, c ? r.hours / c : null];
+  }) };
+  const bandRow = (yrs) => (b) => [yrs, bandLabel(b), b.n, b.projects, b.medianLaborShare, b.pooledLaborShare, b.overAllowance, b.medianVsAllowance, b.medianHours];
+  const bands = { name: 'By price band', columns: [col('Years', 10), col('Price band', 14), col('WOs', 7), col('Jobs', 7), col('Labor ÷ price, typical WO', 12, PCT),
+    col('Labor ÷ price, all together', 12, PCT), col('Share of WOs over the allowance', 12, PCT), col('Labor ÷ allowance, typical WO', 12, X2), col('Typical hours', 10, INT)],
+  rows: [...rep.bands.map(bandRow('All')), ...rep.bandsLastYear.map(bandRow(rep.lastYear))] };
+  const left = { name: 'Left out', columns: [col('Job', 34), col('WO', 16), col('Name', 40), col('Price', 11, USD), col('Shop hours', 9, HRS), col('Why', 50)],
+    rows: [...rep.leftOut].sort((a, b) => a.wo.localeCompare(b.wo)).map((r) => [r.projectName, r.wo, r.name, r.value, r.shop, r.why]) };
+  return [{ name: 'Read me', text }, wo, bands, left];
 }

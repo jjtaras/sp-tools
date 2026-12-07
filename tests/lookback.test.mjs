@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { quantile, poTotals, laborAllowance, lookbackRows, lookbackSample, fitFixedPlusRate, leaveOneProjectOut,
-  bandSummary, scoreEstimates } from '../core/index.mjs';
+  bandSummary, scoreEstimates, bandOf, bandLabel, hoursLookbackSettings, hoursLookbackTables } from '../core/index.mjs';
 
 const money = (v) => ({ Value: v });
 const wo = (n, proj, value, extra = {}) => ({ Type: 'Production', Name: { DisplayName: extra.name || `[${n}]` }, SequenceIdentifier: { DisplayName: n },
@@ -81,4 +81,37 @@ test('score estimates', () => {
   assert.equal(s.median, 1.2);
   assert.ok(Math.abs(s.within33 - 2 / 3) < 1e-9);
   assert.equal(scoreEstimates([]).n, 0);
+});
+
+test('price bands', () => {
+  const edges = [2500, 5000, 40000];
+  assert.equal(bandOf(1000, edges), 'under $2.5k');
+  assert.equal(bandOf(2500, edges), '$2.5k–$5k');
+  assert.equal(bandOf(39999, edges), '$5k–$40k');
+  assert.equal(bandOf(40000, edges), '$40k and up');
+  assert.equal(bandLabel({ lo: -Infinity, hi: 800 }), 'under $800');
+});
+
+test('lookback settings from assumptions', () => {
+  const s = hoursLookbackSettings({ estimating: { hours_lookback: { min_value: 500, bands: [5000] } }, job_fixes: { hours_lookback_exclude: { 'P-9': 'retail' } } });
+  assert.deepEqual(s, { minValue: 500, fitMax: Infinity, edges: [5000], sheetId: null, exclude: { 'P-9': 'retail' } });
+  assert.deepEqual(hoursLookbackSettings({ estimating: { hours_lookback: { min_value: 1, fit_max_value: 9, bands: [], sheet_id: 'X' } } }).exclude, {});
+});
+
+test('lookback tables: one row per sampled WO, columns line up, blanks are null', () => {
+  const A = { cost: { cogs_share: 0.6 }, shop: { material_reserve_share: 0.1, nonshop_pattern: 'INSTALL|DELIVERY' }, labor: { rate_drafting: 75, rate_other: 50 },
+    estimating: { settled_after_days: 14, hours_lookback: { min_value: 500, fit_max_value: 60000, bands: [5000, 20000] } }, job_fixes: { hours_lookback_exclude: { 'P-9': 'retail' } } };
+  const rep = { asOf: '2026-06-01', settings: hoursLookbackSettings(A), cost: { cogs_share: 0.6, reserve_share: 0.1 }, rates: { drafting: 75, other: 50 }, settledDays: 14,
+    sample: [{ wo: 'W2', project: 'P-1', projectName: 'P-1_JOB', name: 'B', pm: 'PM', year: '2026', value: 8000, po: 0, shop: 100, draft: 0, hours: 100, labor: 5000, allowance: 4000 },
+      { wo: 'W1', project: 'P-2', projectName: 'P-2_JOB', name: 'A', pm: 'PM', year: null, value: 3000, po: 0, shop: 40, draft: 4, hours: 44, labor: 2300, allowance: 0 }],
+    curve: { W2: 90 }, fit: null, projects: 2, bands: [], bandsLastYear: [], lastYear: null,
+    leftOut: [{ wo: 'W9', projectName: 'P-9_JOB', name: 'C', value: 900, shop: 3, why: 'job left out: retail' }] };
+  const [readme, wo, bands, left] = hoursLookbackTables(rep);
+  assert.equal(readme.name, 'Read me'); assert.ok(readme.text[0][1]);
+  assert.deepEqual(wo.rows.map((r) => r[1]), ['W1', 'W2']);
+  for (const t of [wo, bands, left]) t.rows.forEach((r) => assert.equal(r.length, t.columns.length, t.name));
+  const [w1, w2] = wo.rows;
+  assert.equal(w1[4], null); assert.equal(w1[6], 'under $5k'); assert.equal(w1[13], null); assert.equal(w1[14], null);
+  assert.equal(w2[6], '$5k–$20k'); assert.equal(w2[13], 1.25); assert.equal(w2[14], 90); assert.equal(w2[15], 100 / 90);
+  assert.deepEqual(left.rows, [['P-9_JOB', 'W9', 'C', 900, 3, 'job left out: retail']]);
 });

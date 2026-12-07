@@ -72,7 +72,8 @@ function refreshData() {
     // A billing-sheet problem shouldn't stop the Innergy refresh; the page shows the error instead.
     var billingError = null;
     try { raw.billing = readBilling_(); } catch (e) { raw.billing = []; billingError = String(e && e.message || e); }
-    var result = buildBoard(raw, Utilities.formatDate(started, 'America/New_York', 'yyyy-MM-dd'));
+    var asOf = Utilities.formatDate(started, 'America/New_York', 'yyyy-MM-dd');
+    var result = buildBoard(raw, asOf);
     result.meta.refreshed_at = started.toISOString();
     result.meta.refresh_seconds = Math.round((new Date() - started) / 1000);
     result.meta.stale_after_hours = CONFIG.STALE_AFTER_HOURS;
@@ -80,6 +81,7 @@ function refreshData() {
     result.meta.billing_error = billingError;
     saveData_(JSON.stringify(result));
     props.deleteProperty('LAST_REFRESH_ERROR');
+    updateHoursSheet_(raw, asOf);  // once a day; never throws (see HoursSheet.js)
   } catch (e) {
     // Record the failure so the page can show it, then rethrow so it also lands in the Executions log.
     props.setProperty('LAST_REFRESH_ERROR', JSON.stringify({at: new Date().toISOString(), message: String(e && e.message || e)}));

@@ -3,4 +3,5 @@
 export { amount, durationHours, monthsThrough } from './innergy.mjs';
 export { laborRules, classifyLabor, laborRate, laborCost } from './labor.mjs';
 export { shopArea, woActuals, settledStatus, linearFit, calibrate } from './estimating.mjs';
-export { quantile, poTotals, laborAllowance, lookbackRows, lookbackSample, fitFixedPlusRate, leaveOneProjectOut, bandSummary, scoreEstimates } from './lookback.mjs';
+export { quantile, poTotals, laborAllowance, lookbackRows, lookbackSample, fitFixedPlusRate, leaveOneProjectOut, bandSummary, scoreEstimates,
+  bandLabel, bandOf, hoursLookbackSettings, hoursLookback, hoursLookbackTables } from './lookback.mjs';

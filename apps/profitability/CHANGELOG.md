@@ -2,6 +2,11 @@
 
 Changes to this board's code. Assumption values are logged in the SP config CHANGELOG.
 
+## 1.4.0 (2026-12-07)
+
+- New `src/HoursSheet.js`: once a day, after the refresh saves the board, rewrites the hours-vs-price Google Sheet (`estimating.hours_lookback.sheet_id`) from the same Innergy pull. Finished residential WOs, hours vs price, by price band, and what was left out and why. A failure is saved in the `HOURS_SHEET_ERROR` script property and logged; it never stops the board refresh. `updateHoursSheetNow()` rewrites it on demand from the editor.
+- Board output unchanged.
+
 ## 1.3.1 (2026-11-10)
 
 No change to this board; redeployed with the release.
