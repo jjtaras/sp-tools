@@ -878,7 +878,10 @@ def build(wo_number, intake, template, out_dir):
         )
 
     # --- Field values -------------------------------------------------------
-    project_line = f"{wo['ProjectName']}\n{wo['Number']} - {wo['Name']}"
+    # Optional display label for a sheet that covers a drawing set spread over several WOs
+    # (e.g. 109 shelving + condenser cover on 021p). Filename and QR codes still come from the WO.
+    wo_label = intake.get("wo_label") or wo["Name"]
+    project_line = f"{wo['ProjectName']}\n{wo['Number']} - {wo_label}"
     values = {
         F_PROJECT: project_line,
         F_PM: short_name((wo.get("ProjectManager") or {}).get("FullName", "")),

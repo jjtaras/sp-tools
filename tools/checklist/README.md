@@ -79,6 +79,10 @@ number of rows on the template; more lines than rows stops the generator rather 
 one (a dropped line is a hardware note that never reaches the floor). `due` (YYYY-MM-DD) overrides
 Innergy's PlannedEndDate. `est_cnc` / `est_fab` / `est_fin` set the hours on the sheet.
 
+`wo_label` (optional) replaces the WO name on the sheet's header only. Use it when one sheet covers
+a drawing set split across several WOs (1517 109: shelving 021p + condenser cover 009p, tracked on
+021p). The filename and every QR code still come from the Innergy WO.
+
 **Never print Innergy planned hours on a sheet.** They're made up (owner decision 2026-11-10).
 
 ## Estimating hours
@@ -236,3 +240,13 @@ Models often carry the cabinetry twice (a translated working copy, or CNC parts 
 the assembly). `measure.py` finds the duplicate by indexing parts on layer, position and
 dimensions, searching for the offset that aligns the most parts, and dropping one side. Areas
 come from bounding boxes, which overstate rotated parts by 5–27%: treat square feet as ±20%.
+
+It drops **one** copy. A model carrying three (1517 109: assembly in place, a copy beside it, an
+exploded copy) still double-counts: 119 parts against 87 in place. Check the clusters, and set
+`part_count` in the take-off when the model count is off; the intake value wins, with a warning.
+
+`elevations.py` flags runs deeper than a wall run for a hand measurement. A wall run with a deep
+box at the bottom (a radiator or condenser cover) trips it too.
+
+**rhino3dm 9.x** removed the no-argument `GetBoundingBox()`. The model tools call
+`GetBoundingBox(True)`, which works on 9.x.

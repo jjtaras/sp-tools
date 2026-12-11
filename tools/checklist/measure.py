@@ -57,7 +57,7 @@ def read(path):
             continue
         if not isinstance(obj.Geometry, SOLIDS):
             continue
-        b = obj.Geometry.GetBoundingBox()
+        b = obj.Geometry.GetBoundingBox(True)
         if b is None:
             continue
         dims = sorted([b.Max.X - b.Min.X, b.Max.Y - b.Min.Y, b.Max.Z - b.Min.Z])

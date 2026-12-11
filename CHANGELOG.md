@@ -4,6 +4,9 @@ Changes to the sp-tools engine and tooling. App changes go in `apps/<app>/CHANGE
 
 ## Unreleased
 
+- **Production checklist: rhino3dm 9.x.** `elevations.py`, `measure.py` and `nest.py` call `GetBoundingBox(True)`; 9.x removed the no-argument form and all three crashed on a fresh install.
+- `make_checklist.py`: optional `wo_label` in the intake replaces the WO name on the sheet's header, for one sheet covering a drawing set split across WOs (1517 109). Filename and QR codes unchanged.
+- `tools/checklist/SKILL.md` / `README.md`: one drawing set across several WOs, flattened-image RECSETs, models carrying more than one duplicate copy, deep-box wall runs in `elevations.py`, remaking a sheet.
 - **Production checklist: hours-from-price check.** `estimate.py` / `make_checklist.py` compare the sheet's shop hours with what finished WOs at the same price took (new assumption `estimating.hours_from_price`, from `npm run lookback`), print the typical hours and range, and warn when the sheet is below it. It never sets the hours. The result goes into the estimate record. `estimate.py --price`.
 - Checklists with typed hours (no take-off) now write an estimate record too, without replacing an existing one.
 - QR scan-back falls back to OpenCV where pyzbar's zbar library won't load (Mac, Cowork).

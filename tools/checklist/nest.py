@@ -172,7 +172,7 @@ def read_parts(path):
         full = layers.get(obj.Attributes.LayerIndex, "")
         if MATERIAL_LAYER not in full:
             continue
-        box = obj.Geometry.GetBoundingBox()
+        box = obj.Geometry.GetBoundingBox(True)
         if box is None:
             continue
         dims = sorted(

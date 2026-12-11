@@ -44,7 +44,7 @@ def _boxes(path):
             continue
         if not isinstance(obj.Geometry, measure.SOLIDS):
             continue
-        b = obj.Geometry.GetBoundingBox()
+        b = obj.Geometry.GetBoundingBox(True)
         out.append((b.Min.X, b.Max.X, b.Min.Y, b.Max.Y, b.Min.Z, b.Max.Z))
     if not out:
         return out

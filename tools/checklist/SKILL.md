@@ -78,6 +78,25 @@ drawing or from the PM:
 
 Don't block on a question the drawing answers.
 
+### One drawing set, several WOs
+
+Sometimes one assembly is drawn as one set but split across WOs in Innergy (1517 109: the office
+shelving is 021p and the condenser cover below the window is 009p). Ask Jeffrey how the shop will
+track it. When it's tracked as one unit (his call on 109, 2026-12-11):
+
+- **One sheet, on the WO the shop tracks it under.** All four QR codes come from that WO. The
+  other WO carries drafting only.
+- **The sheet covers the whole set:** materials, hardware and take-off for every assembly on it.
+- **Name both on the header** with `wo_label` in the intake, e.g.
+  `"[109 OFFICE SHELVING] + CONDENSER COVER (009p)"`. The filename and codes still come from the
+  Innergy WO.
+- **The price check reads only that WO's price.** Also run `estimate.py --price` on the combined
+  price and give Jeffrey both.
+
+A RECSET with no text layer (a flattened image, like the 109 REC SET) gives the tool nothing: no
+drafter, hardware or finishes, and a "No FINISHES legend" warning. Render it, read it yourself and
+fill the intake by hand.
+
 ## Hours
 
 **Never print Innergy planned hours on a sheet.** They're made up (owner decision 2026-11-10).
@@ -105,6 +124,14 @@ Put the take-off in the intake as a `takeoff` block (format at the top of `estim
 **Never take a dimension off a drawing's scale.** Each view on a sheet can have its own scale.
 Measure runs from the model (`elevations.py`), or use printed dimension strings only. L/U runs and
 islands still need a hand measurement.
+
+**Check the model's copies before trusting `--model`.** `measure.py` drops one duplicate copy. Some
+working models carry three (109: the assembly in place, a copy beside it, and an exploded copy),
+and the count comes out high (119 against 87 real). Cluster the parts by position, count the copy
+sitting in the room, and put it in the take-off as `part_count`. The intake value wins, with a
+warning. `elevations.py` flags any run deeper than a wall run as an L/U run or island. A shallow
+wall run with a deep box at the bottom (a radiator or condenser cover) trips it too. Use the
+printed dimensions for those.
 
 `python estimate.py --takeoff intake.json --name "<WO name>" --price <WO price>` prices a take-off
 without making a sheet, and runs the price check.
@@ -193,3 +220,8 @@ notes.
 Write the PDF into the job's `04_PRODUCTION` folder. That needs `ACTIVE JOBS` connected; one grant
 covers every job. The Dropbox connector can't create a PDF. Without a connected folder, send the
 file with `SendUserFile` and give the exact destination path, rather than implying it was saved.
+
+**Remaking a sheet.** The generator never overwrites, so a remake lands as `... (2).pdf` with its
+own `... (2) - Estimate.json`. Ask Jeffrey before deleting the superseded sheet. Deleting needs the
+session's delete permission on ACTIVE JOBS. Don't rename the new one to drop the `(2)`: it's an
+issued sheet and its estimate record carries the same name.
