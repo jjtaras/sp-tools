@@ -2,6 +2,14 @@
 
 Changes to the sp-tools engine and tooling. App changes go in `apps/<app>/CHANGELOG.md`, and assumption changes go in the SP config CHANGELOG.
 
+## Unreleased
+
+- **Production checklist: hours-from-price check.** `estimate.py` / `make_checklist.py` compare the sheet's shop hours with what finished WOs at the same price took (new assumption `estimating.hours_from_price`, from `npm run lookback`), print the typical hours and range, and warn when the sheet is below it. It never sets the hours. The result goes into the estimate record. `estimate.py --price`.
+- Checklists with typed hours (no take-off) now write an estimate record too, without replacing an existing one.
+- QR scan-back falls back to OpenCV where pyzbar's zbar library won't load (Mac, Cowork).
+- `tools/checklist/SKILL.md`: the Cowork skill, now kept with the code. It runs the repo tools, quotes no rates, and replaces the personal-Dropbox toolkit.
+- Schema and cross-check for `estimating.hours_from_price`. No board change.
+
 ## 1.5.1 (2026-12-07)
 
 Assumption change only: one more project left out of the hours-vs-price lookback (see the SP config CHANGELOG). No code changes.

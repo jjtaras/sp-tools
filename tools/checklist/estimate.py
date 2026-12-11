@@ -181,6 +181,51 @@ def round_hours(h):
 
 
 # ---------------------------------------------------------------------------
+# Cross-check against price
+# ---------------------------------------------------------------------------
+def load_price_curve():
+    """estimating.hours_from_price from SP's assumptions, or None if it isn't set."""
+    path = os.path.join(sp_config.config_dir(), "assumptions.yaml")
+    with open(path, encoding="utf-8") as fh:
+        a = yaml.safe_load(fh)["assumptions"]
+    entry = a.get("estimating.hours_from_price")
+    return entry["value"] if entry else None
+
+
+def price_check(price, hours, curve):
+    """
+    The checklist's shop hours (CNC + FAB + FIN) against what finished work orders at this price
+    typically took. A cross-check only: it never sets the hours. Returns None when there's nothing
+    to compare (no curve, no price, no hours). Otherwise a dict with the curve's hours, the typical
+    range (half of finished WOs fell inside it), the checklist total, a one-line summary and,
+    when the checklist is below the range, a warning.
+    """
+    if not curve or price is None:
+        return None
+    filled = {k: v for k, v in (hours or {}).items() if v is not None}
+    if price < curve["min_value"]:
+        return {"price": price, "skipped": f"priced under ${curve['min_value']:,.0f}: too small to compare (samples, remakes, placeholders)"}
+    if not filled:
+        return None
+    expect = curve["fixed"] + curve["per_k"] * price / 1000.0
+    low, high = expect * curve["typical_low"], expect * curve["typical_high"]
+    total = sum(float(v) for v in filled.values())
+    partial = sorted(set(("cnc", "fab", "fin")) - set(filled))
+    above_fit = price > curve["fit_max_value"]
+    summary = (f"Price check: ${price:,.0f} WO. Finished WOs at this price typically took about {expect:.0f} shop hours "
+               f"(half between {low:.0f} and {high:.0f}). This checklist: {total:.0f} h"
+               + (f" (no {', '.join(partial).upper()} hours)" if partial else "") + ".")
+    if above_fit:
+        summary += f" Above ${curve['fit_max_value']:,.0f} the curve runs high: the largest WOs take fewer hours per dollar."
+    warning = None
+    if total < low and not partial and not above_fit:
+        warning = (f"Checklist shop hours ({total:.0f}) are below what 3 in 4 finished WOs at ${price:,.0f} took "
+                   f"(typical {expect:.0f} h, range {low:.0f}-{high:.0f}). Check the take-off before issuing.")
+    return {"price": price, "curve_hours": expect, "typical_low": low, "typical_high": high, "checklist_hours": total,
+            "partial": partial, "above_fit_range": above_fit, "below_range": total < low, "summary": summary, "warning": warning}
+
+
+# ---------------------------------------------------------------------------
 # Estimate record
 # ---------------------------------------------------------------------------
 def _commit():
@@ -205,25 +250,30 @@ def make_record(wo, takeoff, est, rates, recommendation, issued_hours, source="m
         "created_at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
         "source": source,
         "tool_commit": _commit(),
-        "assumptions_hash": rates["assumptions_hash"],
+        "assumptions_hash": rates["assumptions_hash"] if rates else None,
         "recommendation": recommendation,
         "takeoff": takeoff,
-        "estimate": {"hours": est["hours"], "lines": est["lines"], "warnings": est["warnings"]},
+        "estimate": {"hours": est["hours"], "lines": est["lines"], "warnings": est["warnings"]} if est else None,
         "issued_hours": issued_hours,   # what the checklist says (may differ if a PM overrode)
         "estimated_by": None,           # set by the caller (the PM on the work order)
         "exclude": {},                  # e.g. {"cnc": "hours logged to another WO"}; set during review
     }
 
 
-def write_record(record, beside_pdf=None):
-    """Next to the checklist (if given) and in SP's estimating/records/<WO>.json."""
+def write_record(record, beside_pdf=None, keep_existing=False):
+    """
+    Next to the checklist (if given) and in SP's estimating/records/<WO>.json. keep_existing: don't
+    replace a record already in SP's folder (a typed-hours record must not wipe out a take-off).
+    """
     paths = []
     if beside_pdf:
         p = os.path.splitext(beside_pdf)[0].replace(" - Production Checklist", "") + " - Estimate.json"
         paths.append(p)
     rec_dir = os.path.join(sp_config.config_dir(), "estimating", "records")
     os.makedirs(rec_dir, exist_ok=True)
-    paths.append(os.path.join(rec_dir, record["work_order"] + ".json"))
+    shared = os.path.join(rec_dir, record["work_order"] + ".json")
+    if not (keep_existing and os.path.exists(shared)):
+        paths.append(shared)
     for p in paths:
         with open(p, "w", encoding="utf-8") as fh:
             json.dump(record, fh, indent=2)
@@ -238,6 +288,7 @@ def main():
     ap.add_argument("--recset", help="RECSET PDF, for the build-type recommendation")
     ap.add_argument("--intake", help="Intake JSON, for the build-type recommendation")
     ap.add_argument("--model", help="Rhino working model (.3dm): fills the take-off's part count")
+    ap.add_argument("--price", type=float, help="WO price in $: compare the hours with what finished WOs at that price took")
     args = ap.parse_args()
     intake = {}
     if args.intake:
@@ -269,6 +320,11 @@ def main():
         print(" ", basis_line(est))
         for w in est["warnings"]:
             print("  !", w)
+        pc = price_check(args.price, {k: round_hours(v) for k, v in h.items()}, load_price_curve()) if args.price is not None else None
+        if pc:
+            print("\n" + (pc.get("summary") or "Price check skipped: " + pc["skipped"]))
+            if pc.get("warning"):
+                print("  !", pc["warning"])
 
 
 if __name__ == "__main__":

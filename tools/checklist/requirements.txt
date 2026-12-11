@@ -3,6 +3,7 @@ qrcode
 pillow
 requests
 pyyaml
-# optional: QR scan-back check, Rhino model tools
+# optional: QR scan-back check (pyzbar, or OpenCV where zbar won't load: Mac, Cowork), Rhino model tools
 pyzbar
+opencv-python-headless
 rhino3dm

@@ -69,6 +69,7 @@ asks (its only `[005p]` file is the range hood drawing), 1519 MW01 asks (no RECS
 | `find_recset.py` | Finds a WO's RECSET and 04_PRODUCTION folder in SP's Dropbox. |
 | `pick_person.py` | Numbered VIF / engineering lists for the launcher. |
 | `run_checklist.bat` | Double-click wrapper for Windows. |
+| `SKILL.md` | The Cowork skill (sp-production-checklist). Keep it in step with this README; update the Cowork plugin from it. |
 
 ## The intake file
 
@@ -99,6 +100,17 @@ and the primed area by finish scope. The tool then:
 - **writes an estimate record**: `… - Estimate.json` next to the checklist, and
   `sp-tools-config/estimating/records/<WO>.json`. `npm run calibrate` (repo root) compares these
   with timesheet actuals once a work order is Completed and quiet for `estimating.settled_after_days`.
+
+**Price check.** Whatever the hours came from (take-off or typed), the tool compares the sheet's
+shop hours (CNC + FAB + FIN) with what finished residential work orders at the same price took:
+`estimating.hours_from_price` in SP's assumptions (a fixed amount per WO plus hours per $1,000,
+fitted by `npm run lookback`), and the range half of them fell in. Below that range it warns at the
+top of the warnings. It never sets the hours: any one WO can land far from the curve. It's skipped
+under the minimum price and doesn't warn above the fitted range. The result is `price_check` in the
+output and in the estimate record. `estimate.py --price <$>` runs it on a take-off alone.
+
+**Typed hours get a record too** (`source: "make_checklist (typed hours)"`, no take-off), so the PMs'
+own estimates can be compared with actuals. It never replaces a record already in SP's folder.
 
 Hours are never taken from Innergy's planned hours: with no take-off and no estimate the sheet is
 left blank and the tool warns. `python estimate.py --takeoff t.json --name "<WO name>"` prices a
@@ -132,7 +144,8 @@ page 4   same form                                          004 - Finishing
 
 The backticks are part of the payload. Labor IDs come from `/api/labors` and are global, so
 they're stable. **Never hand over a sheet without scanning the codes back.** The generator does
-this itself: after writing the PDF it renders every page, decodes the QR with `pyzbar`, and checks
+this itself: after writing the PDF it renders every page, decodes the QR with `pyzbar` (or OpenCV
+where zbar won't load, as on the Mac and in Cowork), and checks
 there's exactly one code per page and that it matches. The result shows `qr_verified`; a failure
 puts `QR SCAN-BACK FAILED - do not issue this sheet` at the top of the warnings.
 

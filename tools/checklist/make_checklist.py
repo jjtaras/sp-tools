@@ -851,6 +851,13 @@ def build(wo_number, intake, template, out_dir):
         if intake.get(key) is None:
             warnings.append(f"No {key}: left blank on the sheet (Innergy planned hours are never used). Add a take-off or an estimate.")
 
+    # --- Cross-check: the sheet's hours against what finished WOs at this price took -----------
+    price = (wo.get("GrandTotalPrice") or {}).get("Value")
+    price_check = estimating.price_check(price, {"cnc": intake.get("est_cnc"), "fab": intake.get("est_fab"), "fin": intake.get("est_fin")},
+                                         estimating.load_price_curve())
+    if price_check and price_check.get("warning"):
+        warnings.insert(0, price_check["warning"])
+
     wo_id = wo["Id"]
 
     # --- QR payloads, one per page -----------------------------------------
@@ -920,12 +927,17 @@ def build(wo_number, intake, template, out_dir):
     if not qr_check["ok"]:
         warnings.insert(0, "QR SCAN-BACK FAILED - do not issue this sheet: " + "; ".join(qr_check["problems"]))
 
+    # The estimate record lets finished WOs be compared with what the sheet said (npm run calibrate,
+    # npm run lookback). Typed hours get one too, without a take-off; it never replaces a record
+    # already in SP's folder, which may hold one.
     record_paths = []
-    if est:
-        issued = {"cnc": intake.get("est_cnc"), "fab": intake.get("est_fab"), "fin": intake.get("est_fin")}
-        record = estimating.make_record(wo, takeoff, est, rates, recommendation, issued)
+    issued = {"cnc": intake.get("est_cnc"), "fab": intake.get("est_fab"), "fin": intake.get("est_fin")}
+    if est or any(v is not None for v in issued.values()):
+        record = estimating.make_record(wo, takeoff, est, rates, recommendation, issued,
+                                        source="make_checklist" if est else "make_checklist (typed hours)")
         record["estimated_by"] = values[F_PM]
-        record_paths = estimating.write_record(record, beside_pdf=out_path)
+        record["price_check"] = price_check
+        record_paths = estimating.write_record(record, beside_pdf=out_path, keep_existing=not est)
 
     return {
         "path": out_path,
@@ -938,6 +950,7 @@ def build(wo_number, intake, template, out_dir):
         "step": wo.get("Step"),
         "hours": {"cnc": intake.get("est_cnc"), "fab": intake.get("est_fab"), "fin": intake.get("est_fin")},
         "build_type_recommendation": recommendation,
+        "price_check": price_check,
         "estimate_record": record_paths,
         "warnings": warnings,
         "qr": qr_payloads,
@@ -948,6 +961,27 @@ def build(wo_number, intake, template, out_dir):
     }
 
 
+def _qr_decoder():
+    """A function image -> [QR payloads]. pyzbar where its zbar library loads (Windows wheels bundle
+    it); otherwise OpenCV, since pyzbar installs on the Mac and in Cowork but can't find zbar."""
+    try:
+        from pyzbar import pyzbar
+        return lambda img: [c.data.decode("utf-8") for c in pyzbar.decode(img) if c.type == "QRCODE"]
+    except ImportError:
+        pass
+    try:
+        import cv2
+        import numpy as np
+    except ImportError:
+        raise SystemExit("QR scan-back needs pyzbar (with the zbar library) or OpenCV: pip install opencv-python-headless")
+    detector = cv2.QRCodeDetector()
+
+    def decode(img):
+        ok, texts, _, _ = detector.detectAndDecodeMulti(np.array(img)[:, :, ::-1])
+        return [t for t in texts if t] if ok else []
+    return decode
+
+
 def verify_qr(pdf_path, qr_payloads, dpi=200):
     """Scan every page's QR code back off the finished PDF and compare it with what was meant.
 
@@ -955,16 +989,16 @@ def verify_qr(pdf_path, qr_payloads, dpi=200):
     Each page must hold exactly one code, and it must decode to that page's payload. The check
     reads the rendered page, so it catches a code placed on the wrong page or not placed at all.
     """
-    from pyzbar import pyzbar  # optional dependency; without it the sheet can't be verified
     from PIL import Image
 
+    decode = _qr_decoder()
     problems = []
     with pymupdf.open(pdf_path) as doc:
         for pno in range(len(doc)):
             want = qr_payloads.get(pno)
             pix = doc[pno].get_pixmap(dpi=dpi)
-            img = Image.frombytes("RGB" if pix.n < 4 else "RGBA", (pix.width, pix.height), pix.samples)
-            got = [c.data.decode("utf-8") for c in pyzbar.decode(img) if c.type == "QRCODE"]
+            img = Image.frombytes("RGB" if pix.n < 4 else "RGBA", (pix.width, pix.height), pix.samples).convert("RGB")
+            got = decode(img)
             if want is None and not got:
                 continue
             if len(got) != 1:
